@@ -1,0 +1,30 @@
+# =============================================================================
+# docker-compose.yml — Entorno PostgreSQL para simulacro_db
+# =============================================================================
+#
+# Uso:
+#   docker compose up -d      # iniciar
+#   docker compose down       # detener
+#   docker compose down -v    # detener y borrar datos
+#
+# Conexión:
+#   Host: localhost | Puerto: 5488 | DB: simulacro_db
+#   Usuario: admin | Contraseña: admin123
+# =============================================================================
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: simulacro_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin123
+      POSTGRES_DB: simulacro_db          # Crea la base al iniciar el contenedor
+    ports:
+      - "5488:5432"                      # 5488 en el host → 5432 en el contenedor
+    volumes:
+      - postgres_data:/var/lib/postgresql/data   # Persistencia entre reinicios
+
+volumes:
+  postgres_data:
