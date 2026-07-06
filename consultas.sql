@@ -4,8 +4,8 @@
 -- =============================================================================
 --
 -- Propósito:
---   Ejemplos progresivos de SELECT, JOINs, agregaciones, vistas y transacciones
---   usando el esquema real de RiwiSupply (compras, inventario, proveedores).
+--   Ejemplos progresivos de SELECT, JOINs, agregaciones, vistas, transacciones
+--   y ALTER TABLE usando el esquema real de RiwiSupply.
 --
 -- Requisitos previos:
 --   1. docker compose up -d
@@ -17,8 +17,10 @@
 --   - Niveles 1–10: solo lectura (seguros)
 --   - Nivel 11: crea vistas (CREATE VIEW)
 --   - Nivel 12: transacciones; las que usan COMMIT modifican datos
+--   - Nivel 13: ALTER TABLE; modifica la estructura del esquema
+--   - Nivel 14: INDEX; crea índices para optimizar consultas
 --
--- Documentación completa del proyecto: README.mb
+-- Documentación completa del proyecto: README.md
 --
 -- Estructura de una consulta SELECT:
 --   SELECT   -> qué columnas quieres ver
@@ -660,6 +662,8 @@ ORDER BY mov.bodega_id, det.producto_id, mov.id DESC;
 -- #############################################################################
 -- NIVEL 10: CONSULTAS AVANZADAS
 -- #############################################################################
+-- Operadores de conjuntos: UNION, INTERSECT, EXCEPT
+-- También: EXISTS, fechas, auditoría, reportes con CTE + window functions
 
 -- -----------------------------------------------------------------------------
 -- 10.1 EXISTS — Verificar si existe relación (más eficiente que IN en muchos casos)
@@ -711,7 +715,74 @@ ORDER BY tipo, nombre;
 
 
 -- -----------------------------------------------------------------------------
--- 10.4 Funciones de fecha (PostgreSQL)
+-- 10.4 INTERSECT — Filas que aparecen en AMBAS consultas
+-- -----------------------------------------------------------------------------
+-- Devuelve solo los valores que existen en la primera consulta Y en la segunda.
+-- Requisito: mismo número de columnas y tipos compatibles.
+-- INTERSECT elimina duplicados (como UNION, no como UNION ALL).
+
+-- Ciudades que tienen bodega Y también tienen proveedor
+SELECT ciudad_id FROM bodegas
+INTERSECT
+SELECT ciudad_id FROM proveedores;
+
+-- Con nombres legibles (mismo número de columnas en ambas partes)
+SELECT c.nombre AS ciudad
+FROM ciudades c
+INNER JOIN bodegas b ON b.ciudad_id = c.id
+INTERSECT
+SELECT c.nombre
+FROM ciudades c
+INNER JOIN proveedores p ON p.ciudad_id = c.id;
+
+-- Productos comprados en compras caras (> 3M) Y en compras baratas (< 500K)
+SELECT producto_id
+FROM detalle_compra det
+INNER JOIN compras comp ON comp.id = det.compra_id
+WHERE comp.valor_total > 3000000
+INTERSECT
+SELECT producto_id
+FROM detalle_compra det
+INNER JOIN compras comp ON comp.id = det.compra_id
+WHERE comp.valor_total < 500000;
+
+
+-- -----------------------------------------------------------------------------
+-- 10.5 EXCEPT — Filas de la primera consulta que NO están en la segunda
+-- -----------------------------------------------------------------------------
+-- También llamado MINUS en otros motores (Oracle). En PostgreSQL es EXCEPT.
+-- Orden importa: A EXCEPT B ≠ B EXCEPT A
+
+-- Ciudades con proveedores pero SIN bodega
+SELECT ciudad_id FROM proveedores
+EXCEPT
+SELECT ciudad_id FROM bodegas;
+
+SELECT c.nombre AS ciudad_sin_bodega
+FROM ciudades c
+WHERE c.id IN (
+    SELECT ciudad_id FROM proveedores
+    EXCEPT
+    SELECT ciudad_id FROM bodegas
+);
+
+-- Productos que se compraron pero NO tienen movimiento de egreso en inventario
+SELECT DISTINCT det.producto_id
+FROM detalle_compra det
+EXCEPT
+SELECT DISTINCT det.producto_id
+FROM movimientos_inventario mov
+INNER JOIN detalle_compra det ON det.id = mov.detalle_compra_id
+WHERE mov.tipo = 'egreso';
+
+-- Proveedores con compras registradas EXCEPT los que solo tienen compras < 100K
+SELECT DISTINCT proveedor_id FROM compras
+EXCEPT
+SELECT proveedor_id FROM compras WHERE valor_total < 100000;
+
+
+-- -----------------------------------------------------------------------------
+-- 10.6 Funciones de fecha (PostgreSQL)
 -- -----------------------------------------------------------------------------
 
 SELECT
@@ -734,7 +805,7 @@ ORDER BY anio, mes;
 
 
 -- -----------------------------------------------------------------------------
--- 10.5 Validación de datos — ¿subtotal = cantidad × precio_unitario?
+-- 10.7 Validación de datos — ¿subtotal = cantidad × precio_unitario?
 -- -----------------------------------------------------------------------------
 -- Consulta de auditoría: detectar inconsistencias en detalle_compra.
 
@@ -750,7 +821,7 @@ WHERE det.subtotal <> det.cantidad * det.precio_unitario;
 
 
 -- -----------------------------------------------------------------------------
--- 10.6 Reporte ejecutivo — Vista consolidada con CTE + window + joins
+-- 10.8 Reporte ejecutivo — Vista consolidada con CTE + window + joins
 -- -----------------------------------------------------------------------------
 
 WITH
@@ -792,7 +863,7 @@ ORDER BY mp.monto_total DESC;
 
 
 -- -----------------------------------------------------------------------------
--- 10.7 Self-join conceptual — Comparar compras consecutivas por proveedor
+-- 10.9 Self-join conceptual — Comparar compras consecutivas por proveedor
 -- -----------------------------------------------------------------------------
 -- Para cada proveedor, comparar cada compra con la anterior en el tiempo.
 
@@ -905,6 +976,8 @@ LEFT JOIN compras comp   ON comp.proveedor_id = prov.id
 GROUP BY prov.id, prov.nombre, ciud.nombre;
 
 -- LEFT JOIN en proveedores: incluye proveedores aunque no tengan compras.
+-- COALESCE: reemplaza NULL por 0 para evitar errores de suma.
+-- ROUND: redondea el ticket promedio a 2 decimales.
 
 SELECT *
 FROM v_resumen_compras_proveedor
@@ -1239,6 +1312,578 @@ ORDER BY monto_total DESC;
 COMMIT;   -- En lecturas puras, COMMIT no cambia datos; cierra la transacción
 
 
+-- #############################################################################
+-- NIVEL 13: ALTER TABLE — Modificar la estructura de tablas (DDL)
+-- #############################################################################
+-- ALTER TABLE permite cambiar el esquema SIN borrar los datos (en la mayoría
+-- de casos). Es el complemento de CREATE TABLE (crear) y DROP TABLE (eliminar).
+--
+-- Comandos más usados:
+--   ADD COLUMN          → agregar columna nueva
+--   DROP COLUMN         → eliminar columna
+--   RENAME COLUMN       → renombrar columna
+--   ALTER COLUMN ... TYPE → cambiar tipo de dato
+--   SET DEFAULT         → valor por defecto al insertar
+--   SET NOT NULL        → obligar que la columna tenga valor
+--   ADD CONSTRAINT      → agregar regla (UNIQUE, CHECK, FK...)
+--   DROP CONSTRAINT     → quitar una regla
+--   RENAME TO           → renombrar la tabla completa
+--
+-- IMPORTANTE:
+--   - En PostgreSQL, ALTER dentro de BEGIN...ROLLBACK se puede deshacer
+--   - Los ejemplos con ROLLBACK son seguros para practicar
+--   - Los que usan COMMIT modifican el esquema de forma permanente
+--   - Al final (13.12) hay scripts para revertir cambios de práctica
+
+
+-- -----------------------------------------------------------------------------
+-- 13.1 Ver la estructura actual de una tabla
+-- -----------------------------------------------------------------------------
+-- Antes de alterar, siempre revisa cómo está definida la tabla.
+
+-- En psql:
+--   \d proveedores
+
+-- En SQL estándar (PostgreSQL):
+SELECT
+    column_name,
+    data_type,
+    is_nullable,
+    column_default
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND table_name = 'proveedores'
+ORDER BY ordinal_position;
+
+
+-- -----------------------------------------------------------------------------
+-- 13.2 ADD COLUMN — Agregar una columna nueva
+-- -----------------------------------------------------------------------------
+-- Sintaxis: ALTER TABLE tabla ADD COLUMN nombre tipo [restricciones];
+--
+-- La columna nueva queda NULL en todas las filas existentes (salvo DEFAULT).
+
+BEGIN;
+
+ALTER TABLE proveedores
+ADD COLUMN contacto VARCHAR(100);
+
+-- Verificar:
+SELECT id, nombre, contacto
+FROM proveedores
+LIMIT 5;
+
+ROLLBACK;   -- Deshace el ADD COLUMN (práctica segura)
+
+
+-- Con valor por defecto (las filas existentes también reciben el default):
+BEGIN;
+
+ALTER TABLE bodegas
+ADD COLUMN activa BOOLEAN NOT NULL DEFAULT TRUE;
+
+SELECT id, nombre, activa FROM bodegas;
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 13.3 DROP COLUMN — Eliminar una columna
+-- -----------------------------------------------------------------------------
+-- CUIDADO: se pierden los datos de esa columna de forma permanente.
+-- No se puede eliminar una columna usada por vistas, FK u otros objetos.
+
+BEGIN;
+
+-- Primero agregamos una columna de prueba para poder eliminarla
+ALTER TABLE productos ADD COLUMN nota_prueba VARCHAR(50);
+
+ALTER TABLE productos
+DROP COLUMN nota_prueba;
+
+ROLLBACK;
+
+
+-- Eliminar varias columnas en un solo ALTER:
+-- ALTER TABLE tabla DROP COLUMN col1, DROP COLUMN col2;
+
+
+-- -----------------------------------------------------------------------------
+-- 13.4 RENAME COLUMN — Renombrar una columna
+-- -----------------------------------------------------------------------------
+-- Sintaxis: ALTER TABLE tabla RENAME COLUMN viejo TO nuevo;
+-- Los datos no se pierden; solo cambia el nombre.
+
+BEGIN;
+
+ALTER TABLE compras
+RENAME COLUMN observaciones TO notas;
+
+-- Ahora debes usar "notas" en lugar de "observaciones":
+SELECT id, fecha, notas FROM compras LIMIT 3;
+
+-- Revertir el nombre dentro de la transacción:
+ALTER TABLE compras
+RENAME COLUMN notas TO observaciones;
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 13.5 ALTER COLUMN TYPE — Cambiar el tipo de dato
+-- -----------------------------------------------------------------------------
+-- PostgreSQL intenta convertir los datos existentes al nuevo tipo.
+-- Si la conversión no es posible, el ALTER falla.
+
+BEGIN;
+
+-- Ejemplo seguro: ampliar VARCHAR (100 → 150)
+ALTER TABLE proveedores
+ALTER COLUMN nombre TYPE VARCHAR(150);
+
+-- Cambiar con conversión explícita (casting):
+-- ALTER TABLE compras
+-- ALTER COLUMN valor_total TYPE NUMERIC(12, 2);
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 13.6 SET DEFAULT y DROP DEFAULT — Valor por defecto
+-- -----------------------------------------------------------------------------
+-- DEFAULT solo aplica a INSERTs futuros; no modifica filas existentes.
+
+BEGIN;
+
+ALTER TABLE compras
+ALTER COLUMN observaciones SET DEFAULT 'Sin observación';
+
+-- Ver el default definido:
+SELECT column_name, column_default
+FROM information_schema.columns
+WHERE table_name = 'compras' AND column_name = 'observaciones';
+
+-- Quitar el default:
+ALTER TABLE compras
+ALTER COLUMN observaciones DROP DEFAULT;
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 13.7 SET NOT NULL y DROP NOT NULL — Obligatoriedad de datos
+-- -----------------------------------------------------------------------------
+-- SET NOT NULL falla si ya hay filas con NULL en esa columna.
+-- Primero actualiza los NULL, luego aplica NOT NULL.
+
+BEGIN;
+
+-- Paso 1: llenar NULLs existentes (compras tiene fechas NULL en el dataset)
+UPDATE compras
+SET fecha = CURRENT_DATE
+WHERE fecha IS NULL;
+
+-- Paso 2: ahora sí se puede exigir NOT NULL
+ALTER TABLE compras
+ALTER COLUMN fecha SET NOT NULL;
+
+-- Para permitir NULL de nuevo:
+ALTER TABLE compras
+ALTER COLUMN fecha DROP NOT NULL;
+
+ROLLBACK;   -- Revierte UPDATE y ALTER
+
+
+-- -----------------------------------------------------------------------------
+-- 13.8 ADD CONSTRAINT — Agregar reglas a la tabla
+-- -----------------------------------------------------------------------------
+-- Tipos comunes: UNIQUE, CHECK, PRIMARY KEY, FOREIGN KEY
+
+BEGIN;
+
+-- UNIQUE: ningún valor repetido en la columna
+ALTER TABLE bodegas
+ADD CONSTRAINT uq_bodegas_nombre UNIQUE (nombre);
+
+-- CHECK: validar que un valor cumpla una condición
+ALTER TABLE detalle_compra
+ADD CONSTRAINT chk_cantidad_positiva CHECK (cantidad > 0);
+
+-- Probar que el CHECK funciona (esto DEBERÍA fallar):
+-- INSERT INTO detalle_compra (compra_id, producto_id, cantidad, precio_unitario, subtotal)
+-- VALUES (1, 1, -5, 1000, -5000);
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 13.9 ADD FOREIGN KEY — Relación entre tablas (después de crear tablas)
+-- -----------------------------------------------------------------------------
+-- Útil cuando creaste tablas sin FK y quieres agregarla después.
+
+BEGIN;
+
+-- Tabla temporal de ejemplo para practicar FK
+CREATE TABLE audit_log (
+    id SERIAL PRIMARY KEY,
+    compra_id INT NOT NULL,
+    accion VARCHAR(50) NOT NULL,
+    fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE audit_log
+ADD CONSTRAINT fk_audit_compra
+FOREIGN KEY (compra_id) REFERENCES compras(id) ON DELETE RESTRICT;
+
+-- Verificar constraints de la tabla:
+SELECT conname AS constraint_name, contype AS tipo
+FROM pg_constraint
+WHERE conrelid = 'audit_log'::regclass;
+
+ROLLBACK;   -- También elimina la tabla audit_log creada en este bloque
+
+
+-- -----------------------------------------------------------------------------
+-- 13.10 DROP CONSTRAINT — Eliminar una regla
+-- -----------------------------------------------------------------------------
+-- Necesitas el NOMBRE del constraint (no el nombre de la columna).
+
+BEGIN;
+
+ALTER TABLE detalle_compra
+ADD CONSTRAINT chk_precio_positivo CHECK (precio_unitario > 0);
+
+-- Listar constraints de una tabla:
+SELECT conname
+FROM pg_constraint
+WHERE conrelid = 'detalle_compra'::regclass;
+
+ALTER TABLE detalle_compra
+DROP CONSTRAINT chk_precio_positivo;
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 13.11 RENAME TABLE — Renombrar una tabla completa
+-- -----------------------------------------------------------------------------
+-- Los datos y relaciones se mantienen; solo cambia el nombre del objeto.
+
+BEGIN;
+
+ALTER TABLE categorias RENAME TO categorias_producto;
+
+SELECT * FROM categorias_producto LIMIT 3;
+
+ALTER TABLE categorias_producto RENAME TO categorias;
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 13.12 Ejemplo real — Agregar fecha_movimiento a movimientos_inventario
+-- -----------------------------------------------------------------------------
+-- El Excel trae fecha_movimiento pero db.sql no la incluyó.
+-- Este es un caso típico de evolución del esquema con ALTER.
+
+BEGIN;
+
+ALTER TABLE movimientos_inventario
+ADD COLUMN fecha_movimiento DATE;
+
+-- Poblar la columna nueva con la fecha de la compra relacionada
+UPDATE movimientos_inventario mov
+SET fecha_movimiento = comp.fecha
+FROM detalle_compra det
+INNER JOIN compras comp ON comp.id = det.compra_id
+WHERE det.id = mov.detalle_compra_id
+  AND comp.fecha IS NOT NULL;
+
+-- Verificar
+SELECT
+    mov.id,
+    mov.tipo,
+    mov.cantidad,
+    mov.fecha_movimiento,
+    comp.fecha AS fecha_compra
+FROM movimientos_inventario mov
+INNER JOIN detalle_compra det ON det.id = mov.detalle_compra_id
+INNER JOIN compras comp ON comp.id = det.compra_id
+LIMIT 5;
+
+-- Practicar sin guardar:
+ROLLBACK;
+
+-- Si quisieras aplicar el cambio de forma permanente, usa COMMIT:
+-- COMMIT;
+
+
+-- -----------------------------------------------------------------------------
+-- 13.13 Combinar varios ALTER en una transacción
+-- -----------------------------------------------------------------------------
+-- Puedes encadenar cambios relacionados; si algo falla, ROLLBACK deshace todo.
+
+BEGIN;
+
+ALTER TABLE proveedores
+    ADD COLUMN sitio_web VARCHAR(200),
+    ADD COLUMN activo BOOLEAN NOT NULL DEFAULT TRUE;
+
+ALTER TABLE proveedores
+    ADD CONSTRAINT chk_sitio_web CHECK (sitio_web IS NULL OR sitio_web LIKE 'http%');
+
+SELECT id, nombre, sitio_web, activo FROM proveedores LIMIT 3;
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 13.14 Limpieza — Revertir cambios si ejecutaste COMMIT por error
+-- -----------------------------------------------------------------------------
+-- Ejecuta solo si aplicaste cambios de práctica y quieres dejar el esquema
+-- como en db.sql original.
+
+-- ALTER TABLE movimientos_inventario DROP COLUMN IF EXISTS fecha_movimiento;
+-- ALTER TABLE proveedores DROP COLUMN IF EXISTS contacto;
+-- ALTER TABLE proveedores DROP COLUMN IF EXISTS sitio_web;
+-- ALTER TABLE proveedores DROP COLUMN IF EXISTS activo;
+-- ALTER TABLE bodegas DROP COLUMN IF EXISTS activa;
+
+
+-- #############################################################################
+-- NIVEL 14: ÍNDICES (INDEX) — Optimizar el rendimiento de consultas
+-- #############################################################################
+-- Un ÍNDICE es una estructura auxiliar (como el índice de un libro) que permite
+-- a PostgreSQL encontrar filas más rápido sin recorrer toda la tabla (seq scan).
+--
+-- Cuándo crear índices:
+--   - Columnas usadas frecuentemente en WHERE, JOIN, ORDER BY
+--   - Claves foráneas con muchas consultas
+--   - Columnas con UNIQUE (además de la restricción)
+--
+-- Cuándo NO abusar:
+--   - Tablas muy pequeñas (el seq scan ya es rápido)
+--   - Columnas que cambian constantemente (cada INSERT/UPDATE mantiene el índice)
+--   - Demasiados índices en una tabla (ralentizan escrituras)
+--
+-- Comandos principales:
+--   CREATE INDEX nombre ON tabla (columna);
+--   CREATE UNIQUE INDEX ...
+--   DROP INDEX nombre;
+--   EXPLAIN / EXPLAIN ANALYZE  → ver si PostgreSQL usa el índice
+--
+-- Nota: PRIMARY KEY y UNIQUE crean índices automáticamente en PostgreSQL.
+
+
+-- -----------------------------------------------------------------------------
+-- 14.1 Ver índices existentes en una tabla
+-- -----------------------------------------------------------------------------
+-- Las PK y UNIQUE ya tienen índice. Lista todos los de la tabla compras:
+
+SELECT
+    indexname AS nombre_indice,
+    indexdef  AS definicion
+FROM pg_indexes
+WHERE tablename = 'compras'
+  AND schemaname = 'public';
+
+-- En psql también: \d compras
+
+
+-- -----------------------------------------------------------------------------
+-- 14.2 CREATE INDEX — Índice simple (B-tree, el predeterminado)
+-- -----------------------------------------------------------------------------
+-- Mejora búsquedas por proveedor_id en compras (JOINs y WHERE frecuentes).
+
+BEGIN;
+
+CREATE INDEX idx_compras_proveedor_id
+ON compras (proveedor_id);
+
+-- Verificar que se creó:
+SELECT indexname FROM pg_indexes
+WHERE tablename = 'compras' AND indexname = 'idx_compras_proveedor_id';
+
+ROLLBACK;   -- Práctica segura; quita el índice al deshacer
+
+
+-- -----------------------------------------------------------------------------
+-- 14.3 EXPLAIN — ¿PostgreSQL usa el índice?
+-- -----------------------------------------------------------------------------
+-- EXPLAIN muestra el plan de ejecución (sin ejecutar la consulta).
+-- EXPLAIN ANALYZE ejecuta la consulta y muestra tiempos reales.
+
+-- Sin índice en proveedor_id (típico en tablas pequeñas: Seq Scan igual es rápido)
+EXPLAIN
+SELECT * FROM compras WHERE proveedor_id = 1;
+
+-- Crear índice y comparar (ejecutar con COMMIT si quieres conservarlo):
+BEGIN;
+CREATE INDEX idx_compras_proveedor_id ON compras (proveedor_id);
+
+EXPLAIN ANALYZE
+SELECT * FROM compras WHERE proveedor_id = 1;
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 14.4 Índice en clave foránea — detalle_compra.compra_id
+-- -----------------------------------------------------------------------------
+-- Las FK se consultan mucho en JOINs; un índice acelera:
+--   compras JOIN detalle_compra ON detalle_compra.compra_id = compras.id
+
+BEGIN;
+
+CREATE INDEX idx_detalle_compra_id
+ON detalle_compra (compra_id);
+
+CREATE INDEX idx_detalle_producto_id
+ON detalle_compra (producto_id);
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 14.5 CREATE UNIQUE INDEX — Garantizar unicidad (además de acelerar)
+-- -----------------------------------------------------------------------------
+-- Similar a UNIQUE constraint, pero como índice explícito.
+-- Útil si quieres unicidad solo en un subconjunto (ver índice parcial 14.7).
+
+BEGIN;
+
+-- Ejemplo: asegurar que no haya dos bodegas con el mismo nombre
+CREATE UNIQUE INDEX idx_bodegas_nombre_unico
+ON bodegas (nombre);
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 14.6 Índice compuesto — Varias columnas en un solo índice
+-- -----------------------------------------------------------------------------
+-- Óptimo cuando filtras por varias columnas juntas (ej: proveedor + fecha).
+
+BEGIN;
+
+CREATE INDEX idx_compras_proveedor_fecha
+ON compras (proveedor_id, fecha);
+
+-- Aprovecha consultas como:
+EXPLAIN
+SELECT * FROM compras
+WHERE proveedor_id = 1
+  AND fecha >= '2024-01-01';
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 14.7 Índice parcial — Solo indexar filas que cumplen una condición
+-- -----------------------------------------------------------------------------
+-- Más pequeño y eficiente cuando solo consultas un subconjunto de datos.
+
+BEGIN;
+
+-- Solo compras con observaciones (las que tienen notas para auditoría)
+CREATE INDEX idx_compras_con_observaciones
+ON compras (proveedor_id)
+WHERE observaciones IS NOT NULL;
+
+EXPLAIN
+SELECT * FROM compras
+WHERE observaciones IS NOT NULL
+  AND proveedor_id = 4;
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 14.8 Índice en expresión — Columnas calculadas
+-- -----------------------------------------------------------------------------
+-- Indexar el resultado de una función (ej: búsqueda sin importar mayúsculas).
+
+BEGIN;
+
+CREATE INDEX idx_proveedores_nombre_lower
+ON proveedores (LOWER(nombre));
+
+-- Aprovecha:
+EXPLAIN
+SELECT * FROM proveedores
+WHERE LOWER(nombre) = LOWER('Ferretería Torres S.A.S.');
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 14.9 DROP INDEX — Eliminar un índice
+-- -----------------------------------------------------------------------------
+-- No borra datos de la tabla; solo la estructura de aceleración.
+
+BEGIN;
+
+CREATE INDEX idx_temp_compras_fecha ON compras (fecha);
+
+DROP INDEX idx_temp_compras_fecha;
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 14.10 IF NOT EXISTS / IF EXISTS — Evitar errores al crear o borrar
+-- -----------------------------------------------------------------------------
+
+BEGIN;
+
+CREATE INDEX IF NOT EXISTS idx_compras_valor_total
+ON compras (valor_total);
+
+DROP INDEX IF EXISTS idx_compras_valor_total;
+
+ROLLBACK;
+
+
+-- -----------------------------------------------------------------------------
+-- 14.11 Reindexar — Mantenimiento cuando un índice se fragmenta
+-- -----------------------------------------------------------------------------
+-- En tablas con muchos UPDATE/DELETE, ocasionalmente conviene reconstruir.
+
+-- REINDEX INDEX idx_compras_proveedor_id;   -- un índice
+-- REINDEX TABLE compras;                     -- todos los índices de la tabla
+
+
+-- -----------------------------------------------------------------------------
+-- 14.12 Resumen práctico para simulacro_db
+-- -----------------------------------------------------------------------------
+-- Índices recomendados si el volumen de datos crece:
+--
+--   compras(proveedor_id)
+--   compras(fecha)
+--   detalle_compra(compra_id)
+--   detalle_compra(producto_id)
+--   movimientos_inventario(detalle_compra_id)
+--   movimientos_inventario(bodega_id)
+--   proveedores(ciudad_id)
+--
+-- En este simulacro (80 compras, 8 productos) la diferencia es mínima;
+-- el valor pedagógico está en entender EXPLAIN y cuándo diseñar índices.
+
+
+-- -----------------------------------------------------------------------------
+-- 14.13 Limpieza — Eliminar índices de práctica si usaste COMMIT
+-- -----------------------------------------------------------------------------
+
+-- DROP INDEX IF EXISTS idx_compras_proveedor_id;
+-- DROP INDEX IF EXISTS idx_detalle_compra_id;
+-- DROP INDEX IF EXISTS idx_detalle_producto_id;
+-- DROP INDEX IF EXISTS idx_compras_proveedor_fecha;
+-- DROP INDEX IF EXISTS idx_compras_con_observaciones;
+-- DROP INDEX IF EXISTS idx_proveedores_nombre_lower;
+-- DROP INDEX IF EXISTS idx_compras_valor_total;
+-- DROP INDEX IF EXISTS idx_bodegas_nombre_unico;
+
+
 -- =============================================================================
 -- FIN — Resumen de lo aprendido
 -- =============================================================================
@@ -1251,7 +1896,9 @@ COMMIT;   -- En lecturas puras, COMMIT no cambia datos; cierra la transacción
 -- Nivel 7 : CTE (WITH)
 -- Nivel 8 : Window functions (RANK, SUM OVER, PARTITION BY)
 -- Nivel 9 : Consultas de negocio (inventario, bodegas)
--- Nivel 10: EXISTS, UNION, fechas, auditoría, reportes avanzados
+-- Nivel 10: EXISTS, UNION, INTERSECT, EXCEPT, fechas, auditoría, reportes
 -- Nivel 11: VISTAS (CREATE VIEW, OR REPLACE, DROP, consultas reutilizables)
 -- Nivel 12: TRANSACCIONES (BEGIN, COMMIT, ROLLBACK, SAVEPOINT)
+-- Nivel 13: ALTER TABLE (ADD/DROP/RENAME COLUMN, CONSTRAINTS, TYPES, DEFAULT)
+-- Nivel 14: INDEX (CREATE, DROP, EXPLAIN, compuestos, parciales, UNIQUE)
 -- =============================================================================

@@ -142,7 +142,7 @@ CREATE TABLE IF NOT EXISTS compras (
     id SERIAL PRIMARY KEY,
     fecha DATE DEFAULT CURRENT_DATE,
     proveedor_id INT NOT NULL,
-    valor_total DECIMAL(10, 2) NOT NULL,
+    valor_total DECIMAL(10, 2) NOT NULL CHECK (valor_total > 0),
     observaciones TEXT,
     FOREIGN KEY (proveedor_id) REFERENCES proveedores(id) ON DELETE RESTRICT
 );
@@ -158,9 +158,9 @@ CREATE TABLE IF NOT EXISTS detalle_compra (
     id SERIAL PRIMARY KEY,
     compra_id INT NOT NULL,
     producto_id INT NOT NULL,
-    cantidad INT NOT NULL,
-    precio_unitario DECIMAL(10, 2) NOT NULL,
-    subtotal DECIMAL(10, 2) NOT NULL,
+    cantidad INT NOT NULL CHECK (cantidad > 0),
+    precio_unitario DECIMAL(10, 2) NOT NULL CHECK (precio_unitario > 0),
+    subtotal DECIMAL(10, 2) NOT NULL CHECK (subtotal > 0),
     FOREIGN KEY (compra_id) REFERENCES compras(id) ON DELETE RESTRICT,
     FOREIGN KEY (producto_id) REFERENCES productos(id) ON DELETE RESTRICT
 );
@@ -175,11 +175,11 @@ CREATE TABLE IF NOT EXISTS detalle_compra (
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS movimientos_inventario (
     id SERIAL PRIMARY KEY,
-    detalle_compra_id INT NOT NULL,
+    detalle_compra_id INT NOT NULL ,
     bodega_id INT NOT NULL,
     tipo TEXT NOT NULL CHECK (tipo IN ('ingreso', 'egreso')),
-    cantidad INT NOT NULL,
-    stock_actual INT NOT NULL,
+    cantidad INT NOT NULL CHECK (cantidad > 0),
+    stock_actual INT NOT NULL CHECK (stock_actual >= 0),
     FOREIGN KEY (bodega_id) REFERENCES bodegas(id) ON DELETE RESTRICT,
     FOREIGN KEY (detalle_compra_id) REFERENCES detalle_compra(id) ON DELETE RESTRICT
 );

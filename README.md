@@ -79,7 +79,8 @@ simulacro_db/
 ├── docker-compose.yml              # PostgreSQL 17 en Docker (documentado)
 ├── db.sql                          # DDL: creación de las 11 tablas
 ├── insert.sql                      # DML: carga de datos desde el Excel
-├── consultas.sql                   # Guía SQL nivel 1–12 (básico → avanzado)
+├── consultas.sql                   # Guía SQL nivel 1–14 (básico → avanzado)
+├── conceptos.sql                   # Referencia: DQL, DML, DDL, DCL, TCL
 ├── Dataset_RiwiSupply_SUCIO.xlsx   # Dataset original con hojas normalizadas
 └── README.mb                       # Documentación del proyecto (este archivo)
 ```
@@ -147,7 +148,6 @@ paises
 - Productos renumerados: Excel `101–108` → BD `1–8`
 - Movimientos: `Entrada` → `ingreso`, `Salida` → `egreso`
 - Envuelto en `BEGIN` / `COMMIT`
-- `setval()` al final para sincronizar secuencias SERIAL
 
 ### `consultas.sql` — Aprendizaje
 
@@ -162,9 +162,25 @@ paises
 | 7 | CTE (WITH) | No |
 | 8 | Window functions | No |
 | 9 | Consultas de inventario | No |
-| 10 | EXISTS, UNION, fechas, auditoría | No |
+| 10 | EXISTS, UNION, INTERSECT, EXCEPT, fechas, auditoría | No |
 | 11 | Vistas (CREATE VIEW) | Crea vistas |
 | 12 | Transacciones (COMMIT, ROLLBACK, SAVEPOINT) | Algunas secciones sí |
+| 13 | ALTER TABLE (modificar esquema) | Algunas secciones sí |
+| 14 | INDEX (optimización de consultas) | Algunas secciones sí |
+
+### `conceptos.sql` — Referencia teórica
+
+Explica de forma didáctica las **5 categorías de comandos SQL**:
+
+| Categoría | Significado | Comandos clave | Archivo relacionado |
+|-----------|-------------|----------------|---------------------|
+| DQL | Consultar datos | `SELECT` | consultas.sql |
+| DML | Manipular datos | `INSERT`, `UPDATE`, `DELETE` | insert.sql |
+| DDL | Definir estructura | `CREATE`, `ALTER`, `DROP` | db.sql |
+| DCL | Control de permisos | `GRANT`, `REVOKE` | — |
+| TCL | Control de transacciones | `BEGIN`, `COMMIT`, `ROLLBACK` | insert.sql, consultas.sql |
+
+Es un archivo de **lectura**; no es necesario ejecutarlo completo.
 
 ---
 
@@ -253,7 +269,7 @@ CREATE SCHEMA public;
 ## Notas importantes
 
 - **PostgreSQL puro**: el proyecto usa sintaxis de PostgreSQL 17, no MySQL.
-- **Transacciones**: en `consultas.sql` nivel 12, los bloques con `COMMIT` modifican datos. Los que terminan en `ROLLBACK` son seguros para practicar.
+- **Transacciones, ALTER e índices**: en `consultas.sql`, niveles 12–14, los bloques con `COMMIT` modifican datos, esquema o crean índices. Los que terminan en `ROLLBACK` son seguros para practicar.
 - **Vistas**: el nivel 11 crea vistas (`v_proveedores_ciudad`, etc.). Elimínalas con los `DROP VIEW` comentados al final de esa sección si quieres limpiar.
 - **Seguridad**: las credenciales (`admin`/`admin123`) son solo para desarrollo local. No usar en producción.
 
