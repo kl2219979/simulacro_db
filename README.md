@@ -81,6 +81,7 @@ simulacro_db/
 ├── insert.sql                      # DML: carga de datos desde el Excel
 ├── consultas.sql                   # Guía SQL nivel 1–14 (básico → avanzado)
 ├── conceptos.sql                   # Referencia: DQL, DML, DDL, DCL, TCL
+├── DCL.sql                         # Práctica: roles, GRANT, REVOKE
 ├── Dataset_RiwiSupply_SUCIO.xlsx   # Dataset original con hojas normalizadas
 └── README.mb                       # Documentación del proyecto (este archivo)
 ```
@@ -177,10 +178,22 @@ Explica de forma didáctica las **5 categorías de comandos SQL**:
 | DQL | Consultar datos | `SELECT` | consultas.sql |
 | DML | Manipular datos | `INSERT`, `UPDATE`, `DELETE` | insert.sql |
 | DDL | Definir estructura | `CREATE`, `ALTER`, `DROP` | db.sql |
-| DCL | Control de permisos | `GRANT`, `REVOKE` | — |
+| DCL | Control de permisos | `GRANT`, `REVOKE` | DCL.sql |
 | TCL | Control de transacciones | `BEGIN`, `COMMIT`, `ROLLBACK` | insert.sql, consultas.sql |
 
 Es un archivo de **lectura**; no es necesario ejecutarlo completo.
+
+### `DCL.sql` — Control de permisos (práctica)
+
+Ejemplos ejecutables de `CREATE ROLE`, `GRANT`, `REVOKE` con tres perfiles:
+
+| Rol | Permisos |
+|-----|----------|
+| `lector_reportes` | Solo `SELECT` en tablas de reportes |
+| `app_compras` | `SELECT/INSERT/UPDATE` en compras e inventario |
+| `auditor` | `SELECT` en todas las tablas |
+
+Incluye verificación con `has_table_privilege` y sección de limpieza al final.
 
 ---
 

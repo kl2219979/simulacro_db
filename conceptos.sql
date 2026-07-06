@@ -320,5 +320,6 @@ GROUP BY proveedor_id;
 -- Para practicar cada categoría en detalle, ver:
 --   db.sql         → DDL
 --   insert.sql     → DML + TCL
---   consultas.sql  → DQL, TCL, DDL (ALTER, VIEW, INDEX), DCL (referencia)
+--   consultas.sql  → DQL, TCL, DDL (ALTER, VIEW, INDEX)
+--   DCL.sql        → GRANT, REVOKE, roles (práctica)
 -- =============================================================================
